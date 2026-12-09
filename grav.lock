@@ -1,4 +1,4 @@
 # grav.lock: exact commits of the installed dependencies (generated; commit this file)
 grav-redis = { source = "github.com/venomous-maker/grav-redis", version = "v0.2.2", commit = "d106c93e198e605d898833211723b70e6b80a8fb" }
-grav-orbit = { source = "github.com/venomous-maker/grav-orbit", version = "v0.3.1", commit = "c2dbda3f88353d12c07850b118eacc45d57d11cd" }
+grav-orbit = { source = "github.com/venomous-maker/grav-orbit", version = "v0.3.2", commit = "fe3108976c034e37524745b2747550a152ffe583" }
 grav-db = { source = "github.com/venomous-maker/grav-db", version = "v0.2.1", commit = "22e0d204526df76e4b6f8c83d35799c975c9ecba" }

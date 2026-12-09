@@ -3,7 +3,7 @@
 //
 //   Cache.store(new RedisCacheStore(RedisConnection.open(url)))
 import "std"
-import "grav-redis"
+import { RedisConnection, RedisPipeline } from "grav-redis"
 import "cache.grav"
 
 namespace cache {
@@ -28,14 +28,14 @@ namespace cache {
         fn increment(key: string, by: long) -> long { return self.conn.incrBy(self.prefix + key, by); }
         // One MGET for all of them.
         fn getMany(keys: Array<string>) -> Array<string?> {
-            if (keys.size() == 0) { return new Array<string?>(); }
+            if (keys.isEmpty()) { return new Array<string?>(); }
             let full = new Array<string>();
             for (k in keys) { full.push(self.prefix + k); }
             return self.conn.mGet(full);
         }
         // Every SET in one pipeline (one round trip).
         fn putMany(values: HashMap<string, string>, ttlSeconds: long) {
-            if (values.size() == 0) { return; }
+            if (values.isEmpty()) { return; }
             let prefix = self.prefix;
             self.conn.pipeline(fn(p: RedisPipeline) {
                 values.forEach(fn(k: string, v: string) {
@@ -63,7 +63,7 @@ namespace cache {
             let cursor = 0 as long;
             while (true) {
                 let step = self.conn.scan(cursor, self.prefix + "*", 500);
-                if (step.second.size() > 0) { self.conn.del(step.second); }
+                if (!step.second.isEmpty()) { self.conn.del(step.second); }
                 cursor = step.first;
                 if (cursor == 0) { break; }
             }

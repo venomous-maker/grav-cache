@@ -48,14 +48,14 @@ namespace cache {
         // The key's expiry stays as it was.
         fn increment(key: string, by: long) -> long {
             let raw = self.rawEntry(key);
-            let n = (raw.size() == 0 ? 0 : Integer.parseOr(raw[1], 0)) + by;
-            let expires = raw.size() == 0 ? 0 : Integer.parseOr(raw[0], 0);
+            let n = (raw.isEmpty() ? 0 : Integer.parseOr(raw[1], 0)) + by;
+            let expires = raw.isEmpty() ? 0 : Integer.parseOr(raw[0], 0);
             self.put(key, "${n}", expires > 0 ? expires - Time.now() : 0);
             return n;
         }
         fn ttl(key: string) -> long {
             let raw = self.rawEntry(key);
-            if (raw.size() == 0) { return -1; }
+            if (raw.isEmpty()) { return -1; }
             let expires = Integer.parseOr(raw[0], 0);
             return expires == 0 ? 0 : expires - Time.now();
         }

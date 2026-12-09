@@ -4,7 +4,7 @@
 //   CacheEntry.createTable()
 //   Cache.store(new OrbitCacheStore())
 import "std"
-import "grav-orbit"
+import { DB, Model, Query } from "grav-orbit"
 import "cache.grav"
 
 namespace cache {

@@ -6,6 +6,8 @@ compiler versions it builds with.
 
 ## Unreleased
 
+## 0.2.6 (2026-12-15)
+
 - `MemoryCacheStore` no longer grows with every key it has ever held. It kept
   each new key in its eviction order and never took it out when the key was
   forgotten or expired (with the default `maxKeys = 0`, never at all), so a

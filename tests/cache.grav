@@ -115,6 +115,18 @@ test "MemoryCacheStore" {
     assertEq("${small.get("a") == null} ${small.get("c")} ${small.size()}", "true 3 2")       // the oldest went
 }
 
+test "MemoryCacheStore with maxKeys evicts the oldest still there, after many forgotten keys" {
+    let s = new MemoryCacheStore(3)
+    for (i in 0..1000) { s.put("tmp${i}", "x", 0); s.forget("tmp${i}") }   // (compacted away, not evicted by)
+    s.put("a", "1", 0); s.put("b", "2", 0); s.put("c", "3", 0)
+    s.put("d", "4", 0)
+    assertEq("${s.get("a") == null} ${s.get("b")} ${s.get("d")} ${s.size()}", "true 2 4 3")
+    s.forget("b")
+    s.put("b", "again", 0)
+    s.put("e", "5", 0)
+    assertEq("${s.get("c") == null} ${s.get("b")} ${s.get("e")} ${s.size()}", "true again 5 3")
+}
+
 test "FileCacheStore" {
     let dir = "${Dir.temp()}/grav-cache-test-${Process.pid()}";
     checkStore(new FileCacheStore(dir));

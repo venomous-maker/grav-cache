@@ -6,6 +6,16 @@ compiler versions it builds with.
 
 ## Unreleased
 
+- `MemoryCacheStore` no longer grows with every key it has ever held. It kept
+  each new key in its eviction order and never took it out when the key was
+  forgotten or expired (with the default `maxKeys = 0`, never at all), so a
+  long-running app with changing keys (sessions, rate limits) grew without end:
+  in a 1M-write soak at a constant 400k keys, RSS climbed 8 MB every 100k
+  writes; it now stays flat. The order is kept only with `maxKeys`, and
+  compacted when stale keys pile up.
+- With `maxKeys`, a key forgotten and written again was evicted by its old
+  place in the order (before keys written after it); it now goes by its new one.
+
 ## 0.2.5 (2026-12-09)
 
 - Needs grav 1.15.0 or later: with 1.14, the standard library's `Pool` and

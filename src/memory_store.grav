@@ -13,6 +13,8 @@ namespace cache {
         public value: string
         // Unix milliseconds; 0 for never.
         public expires: long
+        // When it was first written (the order eviction goes by).
+        public seq: long = 0
         constructor(value: string, expires: long) { self.value = value; self.expires = expires; }
     }
 
@@ -23,12 +25,15 @@ namespace cache {
         // then the oldest written.
         public maxKeys: int
         private order: Deque<string>
+        private orderSeq: Deque<long>
+        private written: long = 0
 
         constructor(maxKeys: int = 0) {
             self.entries = new HashMap<string, MemoryCacheEntry>();
             self.lock = new Mutex();
             self.maxKeys = maxKeys;
             self.order = new Deque<string>();
+            self.orderSeq = new Deque<long>();
         }
         private static fn deadline(ttlSeconds: long) -> long { return ttlSeconds > 0 ? Time.nowMs() + ttlSeconds * 1000 : 0; }
         // (under the lock) the live entry, dropping an expired one.
@@ -38,11 +43,35 @@ namespace cache {
             return e;
         }
         private fn store(key: string, e: MemoryCacheEntry) {
-            if (!self.entries.containsKey(key)) {
-                self.order.pushBack(key);
-                if (self.maxKeys > 0 && self.entries.size() >= self.maxKeys) { self.evict(); }
+            // (the write order is kept only when there is a limit to evict by)
+            if (self.maxKeys > 0) {
+                let had = self.entries.getOr(key, null);
+                if (had != null) { e.seq = had.seq; }
+                else {
+                    self.written += 1;
+                    e.seq = self.written;
+                    self.order.pushBack(key);
+                    self.orderSeq.pushBack(e.seq);
+                    if (self.entries.size() >= self.maxKeys) { self.evict(); }
+                    // forgotten and expired keys stay in the order until evicted: past
+                    // twice the keys held, keep only the ones still there
+                    if (self.order.size() > 2 * self.entries.size() + 64) { self.compact(); }
+                }
             }
             self.entries.put(key, e);
+        }
+        // Whether the order's (k, seq) is the entry still held (not one forgotten and written again).
+        private fn current(k: string, seq: long) -> bool { let e = self.entries.getOr(k, null); return e != null && e.seq == seq; }
+        private fn compact() {
+            let keys = new Deque<string>();
+            let seqs = new Deque<long>();
+            while (!self.order.isEmpty()) {
+                let k = self.order.popFront();
+                let q = self.orderSeq.popFront();
+                if (self.current(k, q)) { keys.pushBack(k); seqs.pushBack(q); }
+            }
+            self.order = keys;
+            self.orderSeq = seqs;
         }
         private fn evict() {
             let now = Time.nowMs();
@@ -51,7 +80,8 @@ namespace cache {
             for (k in expired) { self.entries.remove(k); }
             while (self.entries.size() >= self.maxKeys && !self.order.isEmpty()) {
                 let k = self.order.popFront();
-                self.entries.remove(k);
+                let q = self.orderSeq.popFront();
+                if (self.current(k, q)) { self.entries.remove(k); }
             }
         }
 
@@ -85,6 +115,7 @@ namespace cache {
             self.lock.lock();
             self.entries.clear();
             self.order.clear();
+            self.orderSeq.clear();
             self.lock.unlock();
         }
         fn add(key: string, value: string, ttlSeconds: long) -> bool {

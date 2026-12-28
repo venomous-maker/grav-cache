@@ -17,7 +17,9 @@ fn run(label: string, repo: CacheRepository, n: int) {
     let sum: long = 0;
     for (i in 0..n) { sum += repo.get("k${i % 100}", 0) as long; }
     let getMs = Time.nowMs() - t1;
-    repo.put("row", row);
+    let t3 = Time.nowMs();
+    for (i in 0..n) { repo.put("row", row); }
+    let putMapMs = Time.nowMs() - t3;
     let t2 = Time.nowMs();
     let hits = 0;
     for (i in 0..n) {
@@ -25,12 +27,12 @@ fn run(label: string, repo: CacheRepository, n: int) {
         if (r.size() == 3) { hits += 1; }
     }
     let rememberMs = Time.nowMs() - t2;
-    print("${label}: put=${putMs}ms get=${getMs}ms remember(map)=${rememberMs}ms (${sum > 0} ${hits})");
+    print("${label}: put=${putMs}ms get=${getMs}ms put(map)=${putMapMs}ms remember(map)=${rememberMs}ms (${sum > 0} ${hits})");
 }
 
-fn main() {
-    let n = Integer.parseOr(argc() > 1 ? argv(1) : "20000", 20000) as int;
-    let dir = argc() > 2 ? argv(2) : "/tmp/grav_cache_bench";
+fn main(args: Array<string>) {
+    let n = Integer.parseOr(args.isEmpty() ? "20000" : args[0], 20000) as int;
+    let dir = args.size() > 1 ? args[1] : Dir.temp() + "/grav_cache_bench";
     run("memory", new CacheRepository(new MemoryCacheStore()), n);
     run("file  ", new CacheRepository(new FileCacheStore(dir)), n);
 }

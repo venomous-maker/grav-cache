@@ -1,16 +1,45 @@
 // grav-cache's tests: CacheRepository's get/put/remember layer, and each
-// store (file, Redis — REDIS_URL, default redis://127.0.0.1:6379/9 — and
-// Orbit, SQLite in memory).
+// store (memory, file, Redis and Orbit, SQLite in memory). The Redis one is a
+// redis-server these tests start on a free port (it must be on PATH), or the one
+// REDIS_URL names.
 import "std"
+import "std/net"
 import "../src/all.grav"
 use cache.*
 use orbit.*
 use db.*
 
-fn redisUrl() -> string {
-    let u = env("REDIS_URL");
-    return u == "" ? "redis://127.0.0.1:6379/9" : u;
+// The server the tests start, once, and stop when the last one ends.
+class Server {
+    private static address: string = ""
+    private static child: Child = null
+    private static dir: string = ""
+    static fn url() -> string {
+        if (Server.address != "") { return Server.address; }
+        let given = OS.getEnvOr("REDIS_URL", "");
+        if (given != "") { Server.address = given; return given; }
+        Server.dir = OS.getEnvOr("TMPDIR", "/tmp") + "/grav-cache-redis-${OS.pid()}";
+        Dir.create(Server.dir);
+        let port = Net.freePort();
+        Server.child = new Command("redis-server").args(["--port", "${port}", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no",
+            "--dir", Server.dir, "--logfile", "log"]).spawn();
+        let until = Time.monotonicMs() + 10000;
+        while (!Net.isReachable("127.0.0.1", port, 200)) {
+            if (Time.monotonicMs() > until) { throw new StateError("redis-server did not start on ${port}"); }
+            Time.sleepMs(20);
+        }
+        Server.address = "redis://127.0.0.1:${port}/9";
+        return Server.address;
+    }
+    static fn stop() {
+        if (Server.child == null) { return; }
+        Server.child.kill();
+        Server.child.wait();
+        Server.child = null;
+        Dir.removeAll(Server.dir);
+    }
 }
+fn redisUrl() -> string { return Server.url(); }
 
 // Runs the same checks against any store (each test below picks the backend).
 fn checkStore(store: CacheStore) {
@@ -144,13 +173,15 @@ test "OrbitCacheStore" {
 }
 
 test "the Cache facade: named stores" {
-    Cache.store(new FileCacheStore("${Dir.temp()}/grav-cache-facade-${Process.pid()}"), "facade_test");
+    let dir = "${Dir.temp()}/grav-cache-facade-${Process.pid()}";
+    Cache.store(new FileCacheStore(dir), "facade_test");
     assertEq(Cache.hasStore("facade_test"), true);
     Cache.repository("facade_test").put("k", "v");
     assertEq(Cache.repository("facade_test").get("k"), "v");
     let msg = "";
     try { Cache.repository("nope_at_all") } catch (e: StateError) { msg = e.message() }
     assertEq(msg, "no cache store called 'nope_at_all': Cache.store(aStore, \"nope_at_all\")");
+    Dir.removeAll(dir);
 }
 
 test "a value that is not JSON-plain is a clear error" {
@@ -161,3 +192,84 @@ test "a value that is not JSON-plain is a clear error" {
     assertEq(Str.startsWith(msg, "cache values are JSON-plain"), true);
     store.flush();
 }
+
+test "many(): keys one by one, in an array or spread" {
+    let repo = new CacheRepository(new MemoryCacheStore());
+    repo.put("a", 1); repo.put("b", "two");
+    let keys: Array<string> = ["a", "b", "nope"];
+    assertEq("${repo.many("a", "b", "nope").size()} ${repo.many(...keys).size()} ${repo.many(keys).size()} ${repo.many("b")["b"]} ${repo.many().size()}", "2 2 2 two 0");
+    Cache.store(new MemoryCacheStore());
+    Cache.put("a", 1);
+    assertEq("${Cache.many("a", "nope")["a"]}", "1");
+}
+
+test "values are written as the JSON they always were" {
+    let inner = new HashMap<string, any>(); inner.put("k\"ey", null);
+    let list = new Array<any>();
+    list.push(1); list.push(-2 as long); list.push(1.5); list.push(2.0); list.push(true); list.push(null); list.push("é \"q\" \\ \n \u{1}");
+    list.push(inner); list.push(new Array<any>()); list.push(new HashMap<string, any>()); list.push(Decimal.parse("12.50")); list.push(Json.parse("[1,{\"a\":2}]"));
+    let text = CacheValue.encode(list);
+    assertEq(text, "[1,-2,1.5,${Json.of(2.0).toJson()},true,null,${Json.of("é \"q\" \\ \n \u{1}").toJson()},{\"k\\\"ey\":null},[],{},\"12.50\",[1,{\"a\":2}]]");
+    assertEq(CacheValue.encode(CacheValue.decode(text)), text);
+    assertEq("${CacheValue.encode("x")} ${CacheValue.encode(1.5)} ${CacheValue.encode(false)}", "\"x\" 1.5 false");
+    let bad = "";
+    let holder = new Array<any>(); holder.push(new Mutex());
+    try { CacheValue.encode(holder); } catch (e: ValueError) { bad = e.message(); }
+    assertEq(Str.startsWith(bad, "cache values are JSON-plain"), true);
+}
+
+test "MemoryCacheStore: get() while another thread increments the same key" {
+    let s = new MemoryCacheStore();
+    s.put("n", "1000000", 0);
+    let wrong = new AtomicInt(0);
+    let t = Thread.spawn(fn() { for (i in 0..20000) { s.increment("n", 1); } });
+    for (i in 0..20000) { let v = s.get("n"); if (v == null || v.length != 7) { wrong.increment(); } }
+    t.join();
+    assertEq("${wrong.get()} ${s.get("n")}", "0 1020000");
+}
+
+test "OrbitCacheStore on a named connection: nothing goes to the default one" {
+    DB.connect(Sqlite.open(":memory:"));
+    CacheEntry.createTable();
+    let other = Sqlite.open(":memory:");
+    DB.connect(other, "cache2");
+    new Repository<CacheEntry>(other).createTable();
+    let s = new OrbitCacheStore("cache2");
+    let main = new OrbitCacheStore();
+    assertEq("${s.increment("n", 2)} ${s.increment("n", 3)} ${s.get("n")}", "2 5 5");
+    assertEq(main.get("n"), null);
+    main.put("n", "main", 0);
+    assertEq("${s.forget("n")} ${s.has("n")} ${s.forget("n")} ${main.get("n")}", "true false false main");
+    checkStore(s);
+    assertEq(main.get("n"), "main");
+}
+
+test "FileCacheStore: add, increment and release are atomic between threads" {
+    let dir = "${Dir.temp()}/grav-cache-atomic-${Process.pid()}";
+    let s = new FileCacheStore(dir);
+    s.put("ttl", "0", 60);
+    let won = new AtomicInt(0);
+    let released = new AtomicInt(0);
+    let threads = new Array<Thread>();
+    for (t in 0..4) {
+        threads.push(Thread.spawn(fn() {
+            let mine = new FileCacheStore(dir);
+            for (i in 0..100) {
+                mine.increment("n", 1);
+                mine.increment("ttl", 1);
+                if (mine.add("once${i}", "x", 60)) { won.increment(); }
+                if (mine.forgetIfValue("once${i}", "x")) { released.increment(); }
+            }
+        }));
+    }
+    for (th in threads) { th.join(); }
+    assertEq("${s.get("n")} ${s.ttl("n")} ${s.get("ttl")}", "400 0 400");
+    assertEq(s.ttl("ttl") > 0 && s.ttl("ttl") <= 60, true);         // (its expiry stayed)
+    assertEq(won.get(), released.get());                              // (each taken is given back once)
+    s.flush();
+    assertEq("${s.has("n")} ${s.has("ttl")}", "false false");
+    Dir.removeAll(dir);
+}
+
+// (last: the server these tests started is stopped)
+test "the server stops" { Server.stop(); }

@@ -6,6 +6,33 @@ compiler versions it builds with.
 
 ## Unreleased
 
+### Requirements
+
+- Needs grav 1.24.0-beta.8 or later.
+
+### Added
+
+- `many("a", "b")`, beside `many(["a", "b"])`, on `CacheRepository` and `Cache`.
+
+### Fixed
+
+- `OrbitCacheStore` on a named connection: `increment()`, `forget()` and dropping an
+  expired key wrote to the default connection instead.
+- `FileCacheStore`: `increment()`, `add()` and `forgetIfValue()` (so locks and the rate
+  limiter) are atomic between threads and processes: four threads adding 400 ended at 348.
+  An `increment()` in the very second a key expired could also keep it for ever.
+- `MemoryCacheStore.get()` read the value after giving up its lock, while `increment()` on
+  another thread could be replacing it.
+
+### Performance
+
+- Maps and arrays are written as JSON without building a JSON tree (same text): `put` of a
+  map in memory 17 to 9 ms for 5,000 (median of 9). Reading one back costs what it did.
+
+### Tests
+
+- They start their own redis-server; without `REDIS_URL` they used the one on port 6379.
+
 ## 0.2.6 (2026-12-15)
 
 - `MemoryCacheStore` no longer grows with every key it has ever held. It kept

@@ -1,7 +1,7 @@
 # What the typed cache layer costs
 
-[`bench.grav`](bench.grav) runs `put`, `get` (a hit) and `remember` (a hit, of
-a three-field map) 20,000 times each through a `CacheRepository`, over a
+[`bench.grav`](bench.grav) runs `put`, `get` (a hit), `put` of a three-field map and
+`remember` (a hit, of that map) 20,000 times each through a `CacheRepository`, over a
 `MemoryCacheStore` and a `FileCacheStore`:
 
 ```bash
@@ -25,3 +25,7 @@ which more than halved them. A map still goes through the standard library's
 JSON parser and back into a `HashMap`. The file store's numbers are dominated
 by its file system calls (a temporary file and a rename per `put`, one read
 per `get`).
+
+`put` of a map writes its JSON straight into a buffer: in 9 interleaved runs of 5,000 on
+a busy machine, median (best) 17 (9) ms before and 9 (7) ms now in memory. In files the
+disk decides: 807 (357) and 709 (358) ms.

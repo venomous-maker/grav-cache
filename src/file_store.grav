@@ -5,7 +5,9 @@
 // Each file starts with the expiry (unix seconds, 0 for never) and a "\n",
 // then the value as it was given (already JSON text, from CacheRepository).
 // A write goes to a temp file first, then a rename (atomic on the same
-// filesystem), so a reader never sees a half-written file.
+// filesystem), so a reader never sees a half-written file. add(), increment()
+// and forgetIfValue() hold a lock file (".lock" in the directory), so they are
+// atomic between the threads and the processes of one machine.
 import "std"
 import "cache.grav"
 
@@ -14,6 +16,8 @@ namespace cache {
     class FileCacheStore implements CacheStore {
         public dir: string
         private static tmpCounter: AtomicInt = new AtomicInt(0)
+        // This process's threads wait here; only one of them asks for the lock file.
+        private static turn: Mutex = new Mutex()
 
         constructor(dir: string) {
             self.dir = dir;
@@ -32,7 +36,9 @@ namespace cache {
             return raw[nl + 1..];
         }
         fn put(key: string, value: string, ttlSeconds: long) {
-            let expires = ttlSeconds > 0 ? Time.now() + ttlSeconds : 0;
+            self.write(key, value, ttlSeconds > 0 ? Time.now() + ttlSeconds : 0);
+        }
+        private fn write(key: string, value: string, expires: long) {
             let target = self.path(key);
             let f = new File(target + ".tmp${Process.pid()}_${FileCacheStore.tmpCounter.increment()}");
             if (!f.write("${expires}\n" + value)) { throw new IOError("cannot write to the cache directory '${self.dir}'"); }
@@ -43,15 +49,36 @@ namespace cache {
             if (!f.exists()) { return false; }
             return f.delete();
         }
-        // Not atomic across processes (a plain file has no server-side INCR);
-        // fine within one process, or callers that accept the occasional race.
+        // Runs `f` while no other thread or process is changing a key by what it held.
+        private fn alone<T>(f: fn() -> T) -> T {
+            FileCacheStore.turn.lock();
+            try {
+                let lock = FileLock.acquire(self.dir + "/.lock", 10000);
+                if (lock == null) { throw new IOError("cannot lock the cache directory '${self.dir}'"); }
+                try { return f(); } finally { lock.release(); }
+            } finally { FileCacheStore.turn.unlock(); }
+        }
         // The key's expiry stays as it was.
         fn increment(key: string, by: long) -> long {
-            let raw = self.rawEntry(key);
-            let n = (raw.isEmpty() ? 0 : Integer.parseOr(raw[1], 0)) + by;
-            let expires = raw.isEmpty() ? 0 : Integer.parseOr(raw[0], 0);
-            self.put(key, "${n}", expires > 0 ? expires - Time.now() : 0);
-            return n;
+            return self.alone(fn() -> long {
+                let raw = self.rawEntry(key);
+                let n = (raw.isEmpty() ? 0 : Integer.parseOr(raw[1], 0)) + by;
+                self.write(key, "${n}", raw.isEmpty() ? 0 : Integer.parseOr(raw[0], 0));
+                return n;
+            });
+        }
+        fn add(key: string, value: string, ttlSeconds: long) -> bool {
+            return self.alone(fn() -> bool {
+                if (self.has(key)) { return false; }
+                self.put(key, value, ttlSeconds);
+                return true;
+            });
+        }
+        fn forgetIfValue(key: string, value: string) -> bool {
+            return self.alone(fn() -> bool {
+                let v = self.get(key);
+                return v != null && v == value && self.forget(key);
+            });
         }
         fn ttl(key: string) -> long {
             let raw = self.rawEntry(key);

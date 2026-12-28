@@ -88,8 +88,11 @@ namespace cache {
         fn get(key: string) -> string? {
             self.lock.lock();
             let e = self.live(key);
+            // (read under the lock: increment() on another thread replaces it)
+            let v: string? = null;
+            if (e != null) { v = e.value; }
             self.lock.unlock();
-            return e == null ? null : e.value;
+            return v;
         }
         fn put(key: string, value: string, ttlSeconds: long) {
             self.lock.lock();

@@ -27,7 +27,7 @@ namespace cache {
         fn get(key: string) -> string? {
             let e = self.find(key);
             if (e == null) { return null; }
-            if (e.expiresAt != null && e.expiresAt <= DateTime.now()) { e.forceDelete(); return null; }
+            if (e.expiresAt != null && e.expiresAt <= DateTime.now()) { self.forget(key); return null; }
             return e.cacheValue;
         }
         fn put(key: string, value: string, ttlSeconds: long) {
@@ -40,9 +40,8 @@ namespace cache {
             self.query().updateOrCreate(a, b);
         }
         fn forget(key: string) -> bool {
-            let e = self.find(key);
-            if (e == null) { return false; }
-            return e.forceDelete();
+            // (through the query: a model's own save() and delete go to the default connection)
+            return self.query().where("cacheKey", key).forceDelete() > 0;
         }
         // Atomic through a transaction (a plain UPDATE could race between two
         // readers; this re-reads inside the transaction it writes in).
@@ -51,13 +50,9 @@ namespace cache {
             DB.transaction(self.connection == "" ? "default" : self.connection, fn() {
                 let e = self.find(key);
                 let n = (e == null ? 0 : Integer.parseOr(e.cacheValue, 0)) + by;
-                if (e == null) {
-                    let a = new HashMap<string, any>(); a.put("cacheKey", key); a.put("cacheValue", "${n}");
-                    CacheEntry.make(a).save();
-                } else {
-                    e.cacheValue = "${n}";
-                    e.save();
-                }
+                let a = new HashMap<string, any>(); a.put("cacheKey", key);
+                let b = new HashMap<string, any>(); b.put("cacheValue", "${n}");
+                self.query().updateOrCreate(a, b);                  // (the expiry stays as it was)
                 result.push(n);
             });
             return result[0];

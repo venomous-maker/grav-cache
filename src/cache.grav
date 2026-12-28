@@ -46,7 +46,7 @@ namespace cache {
             for ((k, x) in values) { self.put(k, x, ttlSeconds); }
         }
         // Stores it only when the key is missing; whether it did. Atomic where
-        // the store can be (Redis: SET NX; memory: under its lock); this default
+        // the store can be (Redis: SET NX; memory and files: under a lock); this default
         // checks and then writes, which can race between processes.
         fn add(key: string, value: string, ttlSeconds: long) -> bool {
             if (self.has(key)) { return false; }
@@ -54,7 +54,7 @@ namespace cache {
             return true;
         }
         // Removes the key only while it still holds `value` (releasing a lock
-        // only its owner holds); whether it did. Atomic on Redis and in memory.
+        // only its owner holds); whether it did. Atomic on Redis, in memory and in files.
         fn forgetIfValue(key: string, value: string) -> bool {
             let v = self.get(key);
             return v != null && v == value && self.forget(key);
@@ -73,7 +73,40 @@ namespace cache {
             if (v is bool) { return (v as bool) ? "true" : "false"; }
             if (v is long) { return str(v as long); }
             if (v is int) { return str(v as int); }
-            return CacheValue.toJson(v).toJson();
+            let sb = new StringBuilder();
+            CacheValue.write(sb, v);
+            return sb.toString();
+        }
+        // Appends `v` as JSON text, with no JSON tree built for it.
+        private static fn write(sb: StringBuilder, v: any) {
+            if (v == null) { sb.append("null"); }
+            else if (v is string) { sb.append(Json.quote(v as string)); }
+            else if (v is int) { sb.appendInt((v as int) as long); }
+            else if (v is long) { sb.appendInt(v as long); }
+            else if (v is bool) { sb.appendBool(v as bool); }
+            else if (v is float) { sb.append(Json.of(v as float).toJson()); }
+            else if (v is double) { sb.append(Json.of(v as double).toJson()); }
+            else if (v is DateTime) { sb.append(Json.quote((v as DateTime).toString())); }
+            else if (v is Decimal) { sb.append(Json.quote((v as Decimal).toString())); }
+            else if (v is JsonValue) { sb.append((v as JsonValue).toJson()); }
+            else if (v is HashMap<string, any>) {
+                sb.appendChar(123);
+                let sep = "";
+                for ((k, x) in v as HashMap<string, any>) {
+                    sb.append(sep).append(Json.quote(k)).appendChar(58);
+                    CacheValue.write(sb, x);
+                    sep = ",";
+                }
+                sb.appendChar(125);
+            } else if (v is Array<any>) {
+                sb.appendChar(91);
+                let sep = "";
+                for (x in v as Array<any>) { sb.append(sep); CacheValue.write(sb, x); sep = ","; }
+                sb.appendChar(93);
+            } else {
+                throw new ValueError("cache values are JSON-plain (null, bool, numbers, strings, DateTime, " +
+                                     "Decimal, Array/HashMap of those): got " + typename(v));
+            }
         }
         static fn decode(text: string) -> any {
             let n = text.length;
@@ -93,31 +126,6 @@ namespace cache {
                 else if (text == "null") { return null; }
             }
             return CacheValue.fromJson(Json.parse(text));
-        }
-        private static fn toJson(v: any) -> JsonValue {
-            if (v == null) { return Json.nil(); }
-            if (v is bool) { return Json.of(v as bool); }
-            if (v is long) { return Json.of(v as long); }
-            if (v is int) { return Json.of((v as int) as long); }
-            if (v is float) { return Json.of(v as float); }
-            if (v is double) { return Json.of(v as double); }
-            if (v is string) { return Json.of(v as string); }
-            if (v is DateTime) { return Json.of((v as DateTime).toString()); }
-            if (v is Decimal) { return Json.of((v as Decimal).toString()); }
-            if (v is JsonValue) { return v as JsonValue; }
-            if (v is HashMap<string, any>) {
-                let o = Json.object();
-                let m = v as HashMap<string, any>;
-                for ((k, x) in m) { o.set(k, CacheValue.toJson(x)); }
-                return o;
-            }
-            if (v is Array<any>) {
-                let a = Json.array();
-                for (x in v as Array<any>) { a.push(CacheValue.toJson(x)); }
-                return a;
-            }
-            throw new ValueError("cache values are JSON-plain (null, bool, numbers, strings, DateTime, " +
-                                 "Decimal, Array/HashMap of those): got " + typename(v));
         }
         private static fn fromJson(j: JsonValue) -> any {
             if (j == null || j.isNull()) { return null; }
@@ -186,6 +194,11 @@ namespace cache {
                 if (r != null) { out.put(k, CacheValue.decode(r)); }
             }
             return out;
+        }
+        fn many(...keys: string) -> HashMap<string, any> {
+            let all = new Array<string>();
+            for (k in keys) { all.push(k); }
+            return self.many(all);
         }
         // (Redis: every SET in one pipelined round trip.)
         fn putMany(values: HashMap<string, any>, ttlSeconds: long = 0) {
@@ -351,6 +364,7 @@ namespace cache {
         static fn increment(key: string, by: long = 1) -> long { return Cache.repository().increment(key, by); }
         static fn decrement(key: string, by: long = 1) -> long { return Cache.repository().decrement(key, by); }
         static fn many(keys: Array<string>) -> HashMap<string, any> { return Cache.repository().many(keys); }
+        static fn many(...keys: string) -> HashMap<string, any> { return Cache.repository().many(...keys); }
         static fn putMany(values: HashMap<string, any>, ttlSeconds: long = 0) { Cache.repository().putMany(values, ttlSeconds); }
         static fn flush() { Cache.repository().flush(); }
         static fn add(key: string, value: any, ttlSeconds: long = 0) -> bool { return Cache.repository().add(key, value, ttlSeconds); }

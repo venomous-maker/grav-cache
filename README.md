@@ -90,8 +90,9 @@ Cache.restoreLock("reports:daily", ownerToken).release()   // from the process h
 
 Taking it is `add` (store only when missing) and releasing is
 `forgetIfValue` (delete only while it holds this owner's token); both are
-atomic on Redis (`SET NX`, and a compare-and-delete script) and in memory.
-The file and Orbit stores check and then write, which suits one process.
+atomic on Redis (`SET NX`, and a compare-and-delete script), in memory, and in
+files (between the threads and processes of one machine). The Orbit store checks
+and then writes, which can race.
 
 ## Rate limiting
 
@@ -124,9 +125,10 @@ Cache.store(new FileCacheStore("/var/cache/app"))
 ```
 
 Each write goes to a temp file, then an atomic rename, so a reader never
-sees a half-written entry. `increment()` keeps the key's expiry, but is not
-atomic across processes (a plain file has no server-side add); fine within
-one process.
+sees a half-written entry. `add`, `increment` (which keeps the key's expiry) and
+`forgetIfValue` hold a lock file, `.lock` in the directory, so they are atomic
+between the threads and processes of one machine. A process waits for another in
+steps of 25 ms: for counters that many processes hit at once, use Redis.
 
 **Redis** — through [grav-redis](https://github.com/venomous-maker/grav-redis).
 
@@ -165,8 +167,11 @@ which a store that can do them atomically overrides) and give it to
 ## Tests
 
 ```bash
-REDIS_URL="redis://127.0.0.1:6379/9" grav test tests/cache.grav
+grav test tests/cache.grav
 ```
+
+They start a redis-server of their own on a free port (it must be on `PATH`) and stop
+it at the end. `REDIS_URL` names another one instead: its database is emptied.
 
 Needs a real Redis server (database 9, flushed by the tests — do not point
 this at one with data you want) for `RedisCacheStore`'s test; the file and

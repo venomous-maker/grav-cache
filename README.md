@@ -63,7 +63,7 @@ Cache.pull("key")                  // reads it, then forgets it
 Cache.remember("key", 60, fn() -> any { return expensive() })      // cached after the first call
 Cache.rememberForever("key", fn() -> any { return expensive() })
 Cache.increment("hits"); Cache.decrement("hits", 5)
-Cache.many(["a", "b"])             // HashMap<string, any>, missing keys left out
+Cache.many("a", "b")               // (or an Array<string>) HashMap<string, any>, missing keys left out
 Cache.putMany(values, 60)
 Cache.flush()
 

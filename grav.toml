@@ -1,8 +1,8 @@
 name = "grav-cache"
 lib = "src/all.grav"
-grav = ">=1.24.0-beta.8"
+grav = ">=1.24.0"
 paths = ["src"]
 
 [dependencies]
-grav-redis = "github.com/venomous-maker/grav-redis@v0.2.2"
-grav-orbit = "github.com/venomous-maker/grav-orbit@v0.3.2"
+grav-redis = "github.com/venomous-maker/grav-redis@v0.4.0"
+grav-orbit = "github.com/venomous-maker/grav-orbit@v0.5.0"

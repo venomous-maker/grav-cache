@@ -6,6 +6,21 @@ compiler versions it builds with.
 
 ## Unreleased
 
+### Requirements
+
+- Needs grav 1.25.0 or later.
+
+### Changed
+
+- Values are written with the standard library's `Json.write`, with no string made per value: about 18% fewer
+  instructions. Apart from the fix below, the text is byte for byte the same.
+
+### Fixed
+
+- A whole number past 32 bits inside a cached list or map was cut to its low 32 bits, so it came back as another
+  number. It is kept whole. (On its own, as the cached value, it always was.) Entries written before keep the wrong
+  number until they expire or are put again.
+
 ## 0.3.0 (2026-12-29)
 
 ### Requirements

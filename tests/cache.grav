@@ -218,6 +218,17 @@ test "values are written as the JSON they always were" {
     assertEq(Str.startsWith(bad, "cache values are JSON-plain"), true);
 }
 
+test "whole numbers past 32 bits inside a list or a map come back whole" {
+    let big = 1735689600123456 as long;
+    let m = new HashMap<string, any>();
+    m.put("id", big);
+    assertEq(CacheValue.encode(m), "{\"id\":1735689600123456}");
+    let xs = new Array<any>();
+    xs.push(big); xs.push(-9223372036854775807 as long);
+    assertEq(CacheValue.encode(xs), "[1735689600123456,-9223372036854775807]");
+    assertEq("${(CacheValue.decode(CacheValue.encode(m)) as HashMap<string, any>)["id"]}", "1735689600123456");
+}
+
 test "MemoryCacheStore: get() while another thread increments the same key" {
     let s = new MemoryCacheStore();
     s.put("n", "1000000", 0);

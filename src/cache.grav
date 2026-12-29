@@ -79,21 +79,13 @@ namespace cache {
         }
         // Appends `v` as JSON text, with no JSON tree built for it.
         private static fn write(sb: StringBuilder, v: any) {
-            if (v == null) { sb.append("null"); }
-            else if (v is string) { sb.append(Json.quote(v as string)); }
-            else if (v is int) { sb.appendInt((v as int) as long); }
-            else if (v is long) { sb.appendInt(v as long); }
-            else if (v is bool) { sb.appendBool(v as bool); }
-            else if (v is float) { sb.append(Json.of(v as float).toJson()); }
-            else if (v is double) { sb.append(Json.of(v as double).toJson()); }
-            else if (v is DateTime) { sb.append(Json.quote((v as DateTime).toString())); }
-            else if (v is Decimal) { sb.append(Json.quote((v as Decimal).toString())); }
-            else if (v is JsonValue) { sb.append((v as JsonValue).toJson()); }
+            if (v == null || v is string || v is long || v is bool || v is float ||
+                v is DateTime || v is Decimal || v is JsonValue) { Json.write(sb, v); }   // (a date or a Decimal: its text)
             else if (v is HashMap<string, any>) {
                 sb.appendChar(123);
                 let sep = "";
                 for ((k, x) in v as HashMap<string, any>) {
-                    sb.append(sep).append(Json.quote(k)).appendChar(58);
+                    Json.write(sb.append(sep), k).appendChar(58);
                     CacheValue.write(sb, x);
                     sep = ",";
                 }
